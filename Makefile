@@ -36,6 +36,7 @@ else
   HOST_CC ?= gcc
   STRIP ?= aarch64-linux-gnu-strip
   BUILD_EXEC_DIR ?= build/test-bin
+  WARN_FLAGS := -Wall -Wextra -Werror -Wno-format-truncation
   STATIC_BUILD_CMD = $(CROSS_CC) -O2 $(WARN_FLAGS) -static $(ALL_SRCS) -lm -o module/bin/charged
 endif
 
