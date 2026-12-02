@@ -1,0 +1,376 @@
+#include "telemetry.h"
+
+#include <errno.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+static void json_escape(const char *src, char *dst, size_t dst_sz) {
+    if (!dst || dst_sz == 0) return;
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t j = 0;
+    for (size_t i = 0; src[i] != '\0' && j + 2 < dst_sz; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '"' || c == '\\') {
+            dst[j++] = '\\';
+            dst[j++] = (char)c;
+        } else if (c == '\n') {
+            dst[j++] = '\\';
+            dst[j++] = 'n';
+        } else if (c == '\r') {
+            dst[j++] = '\\';
+            dst[j++] = 'r';
+        } else if (c == '\t') {
+            dst[j++] = '\\';
+            dst[j++] = 't';
+        } else if (c < 0x20) {
+            continue;
+        } else {
+            dst[j++] = (char)c;
+        }
+    }
+    dst[j] = '\0';
+}
+
+static int ensure_dir(const char *dir) {
+    struct stat st;
+    if (stat(dir, &st) == 0 && S_ISDIR(st.st_mode)) return 0;
+    return mkdir(dir, 0755);
+}
+
+int telemetry_init(cp_telemetry_t *tel, const char *moddir) {
+    if (!tel || !moddir) return -1;
+    memset(tel, 0, sizeof(*tel));
+
+    snprintf(tel->runtime_dir, sizeof(tel->runtime_dir), "%s/runtime", moddir);
+    ensure_dir(tel->runtime_dir);
+    snprintf(tel->status_path, sizeof(tel->status_path), "%s/status.json", tel->runtime_dir);
+    snprintf(tel->history_path, sizeof(tel->history_path), "%s/history.csv", tel->runtime_dir);
+    snprintf(tel->log_path, sizeof(tel->log_path), "%s/daemon.log", tel->runtime_dir);
+
+    /* Count existing history rows if file exists */
+    FILE *fp = fopen(tel->history_path, "r");
+    if (fp) {
+        char line[256];
+        int count = 0;
+        while (fgets(line, sizeof(line), fp)) count++;
+        fclose(fp);
+        tel->history_rows = (count > 0) ? (count - 1) : 0;
+    }
+    return 0;
+}
+
+void telemetry_log(cp_telemetry_t *tel, const char *level, const char *fmt, ...) {
+    if (!tel || !tel->log_path[0]) return;
+
+    struct stat st;
+    if (stat(tel->log_path, &st) == 0 && st.st_size >= CP_LOG_MAX_BYTES) {
+        char prev[CP_MAX_PATH];
+        snprintf(prev, sizeof(prev), "%s.prev", tel->log_path);
+        rename(tel->log_path, prev);
+    }
+
+    FILE *fp = fopen(tel->log_path, "a");
+    if (!fp) return;
+
+    time_t now = time(NULL);
+    struct tm tmb;
+    gmtime_r(&now, &tmb);
+    fprintf(fp, "%04d-%02d-%02dT%02d:%02d:%02dZ [%s] ",
+            tmb.tm_year + 1900, tmb.tm_mon + 1, tmb.tm_mday,
+            tmb.tm_hour, tmb.tm_min, tmb.tm_sec,
+            level ? level : "INFO");
+
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(fp, fmt, ap);
+    va_end(ap);
+    fputc('\n', fp);
+    fclose(fp);
+}
+
+int telemetry_write_status(cp_telemetry_t *tel,
+                           bool running,
+                           bool auto_dry_run,
+                           const cp_config_t *cfg,
+                           const cp_hal_t *hal,
+                           const sensor_snapshot_t *sens,
+                           const engine_decision_t *dec,
+                           screen_state_t screen,
+                           const char *fg_pkg) {
+    if (!tel || !cfg || !hal || !sens || !dec) return -1;
+
+    char tmp_path[CP_MAX_PATH];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", tel->status_path);
+
+    FILE *fp = fopen(tmp_path, "w");
+    if (!fp) return -1;
+
+    char e_dev[128], e_model[128], e_be[128], e_prof[128], e_reason[256], e_fg[256];
+    char e_status[64], e_proto[64], e_wn[CP_MAX_PATH * 2], e_wln[CP_MAX_PATH * 2];
+    char e_bpn[CP_MAX_PATH * 2], e_spn[CP_MAX_PATH * 2];
+
+    json_escape(hal->device, e_dev, sizeof(e_dev));
+    json_escape(hal->model, e_model, sizeof(e_model));
+    json_escape(hal->backend_name, e_be, sizeof(e_be));
+    json_escape(hal->profile_used, e_prof, sizeof(e_prof));
+    json_escape(dec->reason, e_reason, sizeof(e_reason));
+    json_escape(fg_pkg ? fg_pkg : "", e_fg, sizeof(e_fg));
+    json_escape(sens->status, e_status, sizeof(e_status));
+    json_escape(sens->protocol, e_proto, sizeof(e_proto));
+    json_escape(hal->wired_node, e_wn, sizeof(e_wn));
+    json_escape(hal->wireless_node, e_wln, sizeof(e_wln));
+    json_escape(hal->bypass_node, e_bpn, sizeof(e_bpn));
+    json_escape(hal->stop_node, e_spn, sizeof(e_spn));
+
+    bool effective_dry_run = (cfg->dry_run != 0) || auto_dry_run;
+    long ts = (long)time(NULL);
+
+    fprintf(fp,
+            "{\n"
+            "  \"version\": \"%s\",\n"
+            "  \"ts\": %ld,\n"
+            "  \"pid\": %d,\n"
+            "  \"running\": %s,\n"
+            "  \"dry_run_config\": %s,\n"
+            "  \"auto_dry_run\": %s,\n"
+            "  \"effective_dry_run\": %s,\n"
+            "  \"mode\": \"%s\",\n"
+            "  \"state\": \"%s\",\n"
+            "  \"reason\": \"%s\",\n"
+            "  \"source\": \"%s\",\n"
+            "  \"protocol\": \"%s\",\n"
+            "  \"battery_status\": \"%s\",\n"
+            "  \"screen\": \"%s\",\n"
+            "  \"fg_pkg\": \"%s\",\n"
+            "  \"temp_c\": %.1f,\n"
+            "  \"pred_temp_c\": %.2f,\n"
+            "  \"slope_c_min\": %.3f,\n"
+            "  \"pred_signal\": \"%s\",\n"
+            "  \"active_wall_c\": %.1f,\n"
+            "  \"hard_cutoff_c\": %.1f,\n"
+            "  \"soc\": %d,\n"
+            "  \"voltage_mv\": %d,\n"
+            "  \"current_ma\": %d,\n"
+            "  \"raw_current\": %ld,\n"
+            "  \"power_mw\": %d,\n"
+            "  \"target_ma\": %d,\n"
+            "  \"want_bypass\": %s,\n"
+            "  \"want_charge_stop\": %s,\n"
+            "  \"applied_bypass\": %s,\n"
+            "  \"applied_stop\": %s,\n"
+            "  \"wired_readback\": %ld,\n"
+            "  \"wireless_readback\": %ld,\n"
+            "  \"device\": \"%s\",\n"
+            "  \"model\": \"%s\",\n"
+            "  \"hal\": {\n"
+            "    \"backend\": \"%s\",\n"
+            "    \"profile\": \"%s\",\n"
+            "    \"caps_mask\": %u,\n"
+            "    \"wired_curr\": %s,\n"
+            "    \"wireless_curr\": %s,\n"
+            "    \"true_bypass\": %s,\n"
+            "    \"pseudo_bypass\": %s,\n"
+            "    \"charge_disable\": %s,\n"
+            "    \"input_suspend\": %s,\n"
+            "    \"wired_node\": \"%s\",\n"
+            "    \"wired_unit\": \"%s\",\n"
+            "    \"wireless_node\": \"%s\",\n"
+            "    \"wireless_unit\": \"%s\",\n"
+            "    \"bypass_node\": \"%s\",\n"
+            "    \"stop_node\": \"%s\",\n"
+            "    \"micharge_bypass\": %s,\n"
+            "    \"micharge_stop\": %s\n"
+            "  }\n"
+            "}\n",
+            CP_VERSION,
+            ts,
+            (int)getpid(),
+            running ? "true" : "false",
+            cfg->dry_run ? "true" : "false",
+            auto_dry_run ? "true" : "false",
+            effective_dry_run ? "true" : "false",
+            charge_mode_name(cfg->charge_mode),
+            running ? arb_state_name(dec->state) : "stopped",
+            e_reason,
+            charge_src_name(sens->src),
+            e_proto,
+            e_status,
+            screen_state_name(screen),
+            e_fg,
+            sens->temp_deci_c / 10.0,
+            dec->pred.pred_temp_c,
+            dec->pred.slope_c_per_min,
+            pred_signal_name(dec->pred.signal),
+            dec->active_wall_deci_c / 10.0,
+            cfg->hard_cutoff_deci / 10.0,
+            sens->soc,
+            sens->voltage_mv,
+            sens->charge_ma,
+            sens->raw_current,
+            sens->power_mw,
+            dec->target_ma,
+            dec->want_bypass ? "true" : "false",
+            dec->want_charge_stop ? "true" : "false",
+            hal->applied_bypass ? "true" : "false",
+            hal->applied_stop ? "true" : "false",
+            sens->wired_readback,
+            sens->wireless_readback,
+            e_dev,
+            e_model,
+            e_be,
+            e_prof,
+            hal->caps,
+            (hal->caps & HAL_CAP_WIRED_CURR) ? "true" : "false",
+            (hal->caps & HAL_CAP_WIRELESS_CURR) ? "true" : "false",
+            (hal->caps & HAL_CAP_TRUE_BYPASS) ? "true" : "false",
+            (hal->caps & HAL_CAP_PSEUDO_BYPASS) ? "true" : "false",
+            (hal->caps & HAL_CAP_CHARGE_DISABLE) ? "true" : "false",
+            (hal->caps & HAL_CAP_INPUT_SUSPEND) ? "true" : "false",
+            e_wn,
+            hal->wired_unit_ua ? "uA" : "mA",
+            e_wln,
+            hal->wireless_unit_ua ? "uA" : "mA",
+            e_bpn,
+            e_spn,
+            hal->use_micharge_bypass ? "true" : "false",
+            hal->use_micharge_stop ? "true" : "false");
+
+    fflush(fp);
+    fclose(fp);
+    chmod(tmp_path, 0644);
+    if (rename(tmp_path, tel->status_path) != 0) {
+        unlink(tmp_path);
+        return -1;
+    }
+    return 0;
+}
+
+static void trim_history_file(cp_telemetry_t *tel) {
+    FILE *in = fopen(tel->history_path, "r");
+    if (!in) return;
+
+    char **lines = calloc((size_t)(CP_HISTORY_MAX + 64), sizeof(char *));
+    if (!lines) {
+        fclose(in);
+        return;
+    }
+
+    char header[256] = "ts,temp_c,pred_c,wall_c,current_ma,target_ma,soc,state,src\n";
+    char buf[256];
+    int total = 0;
+
+    if (fgets(buf, sizeof(buf), in)) {
+        snprintf(header, sizeof(header), "%s", buf);
+    }
+
+    int ring_cap = CP_HISTORY_MAX;
+    while (fgets(buf, sizeof(buf), in)) {
+        int slot = total % ring_cap;
+        free(lines[slot]);
+        lines[slot] = strdup(buf);
+        total++;
+    }
+    fclose(in);
+
+    char tmp_path[CP_MAX_PATH];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", tel->history_path);
+    FILE *out = fopen(tmp_path, "w");
+    if (out) {
+        fputs(header, out);
+        int keep = (total < ring_cap) ? total : ring_cap;
+        int start = (total < ring_cap) ? 0 : (total % ring_cap);
+        for (int i = 0; i < keep; i++) {
+            int idx = (start + i) % ring_cap;
+            if (lines[idx]) fputs(lines[idx], out);
+        }
+        fclose(out);
+        chmod(tmp_path, 0644);
+        rename(tmp_path, tel->history_path);
+        tel->history_rows = keep;
+    }
+
+    for (int i = 0; i < ring_cap; i++) free(lines[i]);
+    free(lines);
+}
+
+int telemetry_append_history(cp_telemetry_t *tel,
+                             const sensor_snapshot_t *sens,
+                             const engine_decision_t *dec) {
+    if (!tel || !sens || !dec) return -1;
+
+    struct stat st;
+    bool need_header = (stat(tel->history_path, &st) != 0 || st.st_size == 0);
+
+    FILE *fp = fopen(tel->history_path, "a");
+    if (!fp) return -1;
+
+    if (need_header) {
+        fprintf(fp, "ts,temp_c,pred_c,wall_c,current_ma,target_ma,soc,state,src\n");
+        tel->history_rows = 0;
+    }
+
+    fprintf(fp, "%ld,%.1f,%.2f,%.1f,%d,%d,%d,%s,%s\n",
+            (long)time(NULL),
+            sens->temp_deci_c / 10.0,
+            dec->pred.pred_temp_c,
+            dec->active_wall_deci_c / 10.0,
+            sens->charge_ma,
+            dec->target_ma,
+            sens->soc,
+            arb_state_name(dec->state),
+            charge_src_name(sens->src));
+    fclose(fp);
+    chmod(tel->history_path, 0644);
+
+    tel->history_rows++;
+    if (tel->history_rows > CP_HISTORY_MAX + 32) {
+        trim_history_file(tel);
+    }
+    return 0;
+}
+
+void telemetry_print_probe_json(const cp_hal_t *hal, const sensor_snapshot_t *sens) {
+    if (!hal) return;
+    char e_dev[128], e_be[128], e_wn[CP_MAX_PATH * 2], e_wln[CP_MAX_PATH * 2];
+    json_escape(hal->device, e_dev, sizeof(e_dev));
+    json_escape(hal->backend_name, e_be, sizeof(e_be));
+    json_escape(hal->wired_node, e_wn, sizeof(e_wn));
+    json_escape(hal->wireless_node, e_wln, sizeof(e_wln));
+
+    printf("{\n"
+           "  \"version\": \"%s\",\n"
+           "  \"device\": \"%s\",\n"
+           "  \"backend\": \"%s\",\n"
+           "  \"caps_mask\": %u,\n"
+           "  \"wired_curr\": %s,\n"
+           "  \"wireless_curr\": %s,\n"
+           "  \"true_bypass\": %s,\n"
+           "  \"pseudo_bypass\": %s,\n"
+           "  \"charge_disable\": %s,\n"
+           "  \"input_suspend\": %s,\n"
+           "  \"wired_node\": \"%s\",\n"
+           "  \"wireless_node\": \"%s\",\n"
+           "  \"temp_c\": %.1f,\n"
+           "  \"soc\": %d,\n"
+           "  \"source\": \"%s\"\n"
+           "}\n",
+           CP_VERSION, e_dev, e_be, hal->caps,
+           (hal->caps & HAL_CAP_WIRED_CURR) ? "true" : "false",
+           (hal->caps & HAL_CAP_WIRELESS_CURR) ? "true" : "false",
+           (hal->caps & HAL_CAP_TRUE_BYPASS) ? "true" : "false",
+           (hal->caps & HAL_CAP_PSEUDO_BYPASS) ? "true" : "false",
+           (hal->caps & HAL_CAP_CHARGE_DISABLE) ? "true" : "false",
+           (hal->caps & HAL_CAP_INPUT_SUSPEND) ? "true" : "false",
+           e_wn, e_wln,
+           sens ? sens->temp_deci_c / 10.0 : 0.0,
+           sens ? sens->soc : 0,
+           sens ? charge_src_name(sens->src) : "none");
+}

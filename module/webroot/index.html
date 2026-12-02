@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>ChargePilot 控制面板</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-title">ChargePilot</div>
+      <div class="brand-sub" id="hdr-device">正在连接守护进程...</div>
+    </div>
+    <div class="status-pill" id="hdr-state-pill">待机</div>
+  </header>
+
+  <div class="banner banner-warn hidden" id="dry-run-banner">
+    <span id="dry-run-banner-text">当前处于 Dry-Run 仅观测模式，不会写入硬件节点。</span>
+  </div>
+
+  <main class="content">
+    <!-- TAB 1: HOME -->
+    <section class="tab-panel active" id="tab-home">
+      <div class="card quick-bar">
+        <div class="quick-item">
+          <div>
+            <div class="q-label">Dry-Run 试运行</div>
+            <div class="q-sub">只记录决策，不写充电节点</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="quick-dry-run">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="divider"></div>
+        <div class="quick-item">
+          <div>
+            <div class="q-label">手动旁路直供</div>
+            <div class="q-sub" id="quick-bypass-hint">仅限有线充电</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="quick-bypass-manual">
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="metrics-grid">
+        <div class="metric-card">
+          <div class="m-label">电池温度</div>
+          <div class="m-value" id="m-temp">-- °C</div>
+          <div class="m-sub" id="m-pred">45s 预测: --</div>
+        </div>
+        <div class="metric-card">
+          <div class="m-label">实时电流 / 功率</div>
+          <div class="m-value" id="m-curr">-- mA</div>
+          <div class="m-sub" id="m-power">-- V · -- W</div>
+        </div>
+        <div class="metric-card">
+          <div class="m-label">下发限流 / 温墙</div>
+          <div class="m-value" id="m-target">-- mA</div>
+          <div class="m-sub" id="m-wall">生效温墙: -- °C</div>
+        </div>
+        <div class="metric-card">
+          <div class="m-label">电量 / 场景</div>
+          <div class="m-value" id="m-soc">-- %</div>
+          <div class="m-sub" id="m-scene">未插电 · --</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span>充电模式快捷切换</span>
+          <span class="muted" id="m-reason">--</span>
+        </div>
+        <div class="seg-control">
+          <button type="button" class="seg-btn active" id="mode-btn-thermal" data-mode="thermal">动态预测温控</button>
+          <button type="button" class="seg-btn" id="mode-btn-cc" data-mode="cc">直接恒流模式</button>
+        </div>
+        <div id="home-cc-box" class="cc-quick hidden">
+          <div class="preset-row">
+            <button type="button" class="chip" data-cc="2000">2.0A 低温</button>
+            <button type="button" class="chip" data-cc="4500">4.5A 均衡</button>
+            <button type="button" class="chip" data-cc="6000">6.0A 快充</button>
+            <button type="button" class="chip" data-cc="8000">8.0A 极速</button>
+          </div>
+          <div class="range-row">
+            <span>目标恒流</span>
+            <strong id="home-cc-val">6000 mA</strong>
+          </div>
+          <input type="range" id="home-cc-slider" min="500" max="15000" step="250" value="6000">
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span>实时趋势曲线（温度 / 电流）</span>
+          <span class="legend">
+            <i class="dot dot-temp"></i>温度
+            <i class="dot dot-pred"></i>预测
+            <i class="dot dot-curr"></i>电流
+          </span>
+        </div>
+        <div class="chart-wrap">
+          <svg id="trend-svg" viewBox="0 0 360 170" preserveAspectRatio="none" aria-label="实时温流曲线"></svg>
+        </div>
+        <div class="chart-foot" id="chart-meta">等待采样数据...</div>
+      </div>
+    </section>
+
+    <!-- TAB 2: THERMAL & CURRENT -->
+    <section class="tab-panel" id="tab-thermal">
+      <div class="card">
+        <div class="card-head"><span>双温墙与预测参数</span></div>
+
+        <div class="field">
+          <div class="range-row"><span>息屏目标温墙</span><strong id="lbl-wall-idle">43.0 °C</strong></div>
+          <input type="range" id="cfg-wall-idle" min="340" max="500" step="5" value="430">
+        </div>
+
+        <div class="field">
+          <div class="range-row"><span>亮屏目标温墙</span><strong id="lbl-wall-screen">40.0 °C</strong></div>
+          <input type="range" id="cfg-wall-screen" min="340" max="500" step="5" value="400">
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="q-label">无线使用独立温墙</div>
+            <div class="q-sub">关闭时无线充电自动跟随上方亮/息屏温墙</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="cfg-wall-wls-en">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="field" id="field-wall-wls">
+          <div class="range-row"><span>无线目标温墙</span><strong id="lbl-wall-wls">41.0 °C</strong></div>
+          <input type="range" id="cfg-wall-wls" min="340" max="480" step="5" value="410">
+        </div>
+
+        <div class="field">
+          <div class="range-row"><span>温区浮动半宽（最小 ±0.3°C）</span><strong id="lbl-band">±1.0 °C</strong></div>
+          <input type="range" id="cfg-band" min="3" max="30" step="1" value="10">
+        </div>
+
+        <div class="field">
+          <div class="range-row"><span>升温预测前瞻时长</span><strong id="lbl-horizon">45 秒</strong></div>
+          <input type="range" id="cfg-horizon" min="15" max="90" step="5" value="45">
+        </div>
+
+        <div class="field">
+          <div class="range-row"><span>硬高温红线（全模式强制保护）</span><strong id="lbl-hard-cutoff">47.0 °C</strong></div>
+          <input type="range" id="cfg-hard-cutoff" min="420" max="520" step="5" value="470">
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span>电流上限与恒流设置</span></div>
+
+        <div class="field">
+          <div class="range-row"><span>有线最大电流</span><strong id="lbl-max-wired">12000 mA</strong></div>
+          <input type="range" id="cfg-max-wired" min="1000" max="18000" step="200" value="12000">
+        </div>
+
+        <div class="field">
+          <div class="range-row"><span>亮屏有线封顶</span><strong id="lbl-max-screen">6000 mA</strong></div>
+          <input type="range" id="cfg-max-screen" min="1000" max="15000" step="200" value="6000">
+        </div>
+
+        <div class="field">
+          <div class="range-row"><span>无线最大电流</span><strong id="lbl-max-wls">5000 mA</strong></div>
+          <input type="range" id="cfg-max-wls" min="500" max="10000" step="200" value="5000">
+        </div>
+
+        <div class="field">
+          <div class="range-row"><span>安全底流下限</span><strong id="lbl-min-safe">1000 mA</strong></div>
+          <input type="range" id="cfg-min-safe" min="300" max="3000" step="100" value="1000">
+        </div>
+
+        <div class="field">
+          <div class="range-row"><span>恒流模式设定电流</span><strong id="lbl-cc-ma">6000 mA</strong></div>
+          <input type="range" id="cfg-cc-ma" min="500" max="15000" step="250" value="6000">
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="q-label">恒流模式跳过日常温墙</div>
+            <div class="q-sub">开启后恒流不受亮/息屏温墙降流，仅保留硬高温红线兜底</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="cfg-cc-bypass-wall">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <button type="button" class="btn-primary" id="btn-save-thermal">保存温控与电流配置</button>
+      </div>
+    </section>
+
+    <!-- TAB 3: SCENES & PROTECTION -->
+    <section class="tab-panel" id="tab-scenes">
+      <div class="card">
+        <div class="card-head">
+          <span>旁路直供电（Bypass）</span>
+          <span class="badge" id="badge-bypass-cap">探测中</span>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="q-label">手动旁路直供</div>
+            <div class="q-sub">有线充电时强制维持旁路直供</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="cfg-bypass-manual">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="q-label">前台游戏自动旁路</div>
+            <div class="q-sub">检测到前台位于下方游戏名单时自动切旁路</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="cfg-bypass-auto">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="q-label">旁路低电量保底</div>
+            <div class="q-sub">关闭后无视低电量强制维持旁路；开启则在低电量先缓充保底</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="cfg-bypass-guard">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="field">
+          <div class="range-row"><span>低电量保底阈值</span><strong id="lbl-bypass-min-soc">20 %</strong></div>
+          <input type="range" id="cfg-bypass-min-soc" min="5" max="60" step="5" value="20">
+        </div>
+
+        <div class="field">
+          <div class="range-row"><span>伪旁路 / 旁路保护电流</span><strong id="lbl-bypass-ma">1200 mA</strong></div>
+          <input type="range" id="cfg-bypass-ma" min="300" max="3500" step="100" value="1200">
+        </div>
+
+        <div class="divider"></div>
+        <div class="card-subhead">
+          <span>游戏名单（games.list）</span>
+          <button type="button" class="btn-ghost" id="btn-load-pkgs">从已装应用选取</button>
+        </div>
+        <div class="add-row">
+          <input type="text" id="new-game-pkg" placeholder="输入包名，例如 com.miHoYo.Yuanshen">
+          <button type="button" class="btn-secondary" id="btn-add-game">添加</button>
+        </div>
+        <div id="pkg-picker" class="pkg-picker hidden">
+          <input type="text" id="pkg-filter" placeholder="搜索第三方应用包名...">
+          <div id="pkg-picker-list" class="pkg-list"></div>
+        </div>
+        <div id="games-tags" class="tag-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span>电量区间保护（SOC Limit）</span></div>
+        <div class="toggle-row">
+          <div>
+            <div class="q-label">启用电量区间保护</div>
+            <div class="q-sub">充至上限停止充电或维持旁路，回落至下限复充</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="cfg-soc-enable">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="field">
+          <div class="range-row"><span>停充上限 (SOC_MAX)</span><strong id="lbl-soc-max">80 %</strong></div>
+          <input type="range" id="cfg-soc-max" min="55" max="100" step="5" value="80">
+        </div>
+
+        <div class="field">
+          <div class="range-row"><span>复充下限 (SOC_MIN)</span><strong id="lbl-soc-min">70 %</strong></div>
+          <input type="range" id="cfg-soc-min" min="35" max="95" step="5" value="70">
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="q-label">达上限优先走旁路维持电量</div>
+            <div class="q-sub">不支持真旁路或无线充电时自动回退为滞回停充</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="cfg-soc-prefer-bypass">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="field">
+          <div class="range-row"><span>停充最小保持时间</span><strong id="lbl-soc-hold">300 秒</strong></div>
+          <input type="range" id="cfg-soc-hold" min="30" max="900" step="30" value="300">
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span>夜间定时慢充</span></div>
+        <div class="toggle-row">
+          <div>
+            <div class="q-label">启用夜间慢充封顶</div>
+            <div class="q-sub">支持跨午夜时段，与温控结果取较小值</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="cfg-night-enable">
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="time-row">
+          <label>开始时间<input type="time" id="cfg-night-start" value="23:00"></label>
+          <label>结束时间<input type="time" id="cfg-night-end" value="07:00"></label>
+        </div>
+
+        <div class="field">
+          <div class="range-row"><span>夜间最大电流</span><strong id="lbl-night-ma">2000 mA</strong></div>
+          <input type="range" id="cfg-night-ma" min="500" max="6000" step="250" value="2000">
+        </div>
+
+        <button type="button" class="btn-primary" id="btn-save-scenes">保存场景与保护配置</button>
+      </div>
+    </section>
+
+    <!-- TAB 4: DIAGNOSTICS -->
+    <section class="tab-panel" id="tab-diag">
+      <div class="card">
+        <div class="card-head">
+          <span>设备与 HAL 能力探测</span>
+          <button type="button" class="btn-ghost" id="btn-reprobe">立即重新探测</button>
+        </div>
+        <div class="kv-grid" id="diag-device-kv"></div>
+        <table class="cap-table">
+          <thead>
+            <tr><th>能力项</th><th>状态</th><th>说明 / 节点</th></tr>
+          </thead>
+          <tbody id="diag-cap-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <details id="override-details">
+          <summary class="details-title">高级：手动节点覆写（适配未收录新机型）</summary>
+          <div class="override-body">
+            <div class="toggle-row">
+              <div>
+                <div class="q-label">启用手动节点覆写</div>
+                <div class="q-sub">优先级高于 Profile 与自动探测</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="cfg-hal-ov-en">
+                <span class="slider"></span>
+              </label>
+            </div>
+            <label class="text-field">有线限流节点路径
+              <input type="text" id="cfg-hal-wired-node" placeholder="/sys/devices/.../wired_chg_curr">
+            </label>
+            <label class="text-field">有线单位
+              <select id="cfg-hal-wired-unit"><option value="uA">uA</option><option value="mA">mA</option></select>
+            </label>
+            <label class="text-field">无线限流节点路径
+              <input type="text" id="cfg-hal-wls-node" placeholder="/sys/devices/.../wireless_chg_curr">
+            </label>
+            <label class="text-field">无线单位
+              <select id="cfg-hal-wls-unit"><option value="uA">uA</option><option value="mA">mA</option></select>
+            </label>
+            <label class="text-field">停充 / 旁路节点路径
+              <input type="text" id="cfg-hal-stop-node" placeholder="/sys/class/power_supply/battery/charging_enabled">
+            </label>
+            <div class="time-row">
+              <label>停充写入值<input type="text" id="cfg-hal-stop-on" value="0"></label>
+              <label>恢复写入值<input type="text" id="cfg-hal-stop-off" value="1"></label>
+            </div>
+            <div class="toggle-row">
+              <div>
+                <div class="q-label">该节点为真旁路（非 input_suspend）</div>
+                <div class="q-sub">包含 input_suspend 的路径会自动强制禁止标为真旁路</div>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="cfg-hal-stop-bypass">
+                <span class="slider"></span>
+              </label>
+            </div>
+            <button type="button" class="btn-primary" id="btn-save-override">保存覆写并重新探测</button>
+          </div>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span>守护进程日志（daemon.log）</span>
+          <div>
+            <button type="button" class="btn-ghost" id="btn-refresh-log">刷新</button>
+            <button type="button" class="btn-ghost" id="btn-export-diag">导出快照</button>
+          </div>
+        </div>
+        <pre class="log-box" id="diag-log-box">正在加载日志...</pre>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar" role="tablist">
+    <button type="button" class="tab-btn active" data-tab="tab-home">仪表盘</button>
+    <button type="button" class="tab-btn" data-tab="tab-thermal">温控电流</button>
+    <button type="button" class="tab-btn" data-tab="tab-scenes">场景保护</button>
+    <button type="button" class="tab-btn" data-tab="tab-diag">硬件诊断</button>
+  </nav>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# ChargePilot foreground game packages (one package name per line)
+# Edit here or manage directly from KSU WebUI -> Scenes tab.
+com.miHoYo.Yuanshen
+com.miHoYo.hkrpg
+com.miHoYo.Nap
+com.kurogame.mingchao
+com.tencent.tmgp.sgame
+com.tencent.tmgp.pubgmhd
+com.HoYoverse.GenshinImpact
+com.HoYoverse.hkrpgoversea

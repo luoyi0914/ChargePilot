@@ -1,0 +1,78 @@
+#ifndef CP_HAL_H
+#define CP_HAL_H
+
+#include "common.h"
+#include "config.h"
+#include "engine.h"
+
+typedef struct {
+    bool valid;
+    charge_src_t src;
+    int temp_deci_c;      /* 0.1 degC */
+    int soc;              /* 0..100 */
+    int voltage_mv;       /* mV */
+    long raw_current;     /* raw value from battery/current_now */
+    int charge_ma;        /* normalized positive charging current (mA), negative if discharging */
+    int power_mw;         /* estimated battery-side power (mW) */
+    char status[32];      /* Charging / Discharging / Full / Not charging */
+    char protocol[32];    /* PD_PPS / USB_PD / QC / Wireless / Unknown */
+    long wired_readback;  /* current readback from wired control node (-1 if N/A) */
+    long wireless_readback;
+} sensor_snapshot_t;
+
+typedef struct {
+    char sysfs_root[CP_MAX_PATH];   /* "" on real device, or mock dir */
+    char moddir[CP_MAX_PATH];
+    char device[64];
+    char model[64];
+    char backend_name[64];          /* e.g. override / profile:warsaw / auto:xiaomi_mca / auto:generic_psy / readonly */
+    char profile_used[64];
+    uint32_t caps;
+
+    /* Wired current limit node */
+    char wired_node[CP_MAX_PATH];
+    bool wired_unit_ua;
+    int wired_hw_max_ma;
+    long orig_wired_raw;
+    bool has_orig_wired;
+
+    /* Wireless current limit node */
+    char wireless_node[CP_MAX_PATH];
+    bool wireless_unit_ua;
+    int wireless_hw_max_ma;
+    long orig_wireless_raw;
+    bool has_orig_wireless;
+
+    /* True bypass or charge-disable / suspend node */
+    char bypass_node[CP_MAX_PATH];
+    char bypass_on_val[32];
+    char bypass_off_val[32];
+    bool use_micharge_bypass;       /* Xiaomi IMiCharge service call 41 */
+
+    char stop_node[CP_MAX_PATH];
+    char stop_on_val[32];           /* value to STOP charging */
+    char stop_off_val[32];          /* value to RESUME charging */
+    bool use_micharge_stop;         /* Xiaomi IMiCharge service call 42 */
+    bool stop_is_input_suspend;
+
+    /* Current sign inference: +1 if positive=charging, -1 if negative=charging, 0=unknown */
+    int current_sign_hint;
+
+    /* Applied state tracking for idempotent writes & safe restore */
+    bool applied_bypass;
+    double last_bypass_assert_s;
+    bool applied_stop;
+    int applied_wired_ma;
+    int applied_wireless_ma;
+    bool touched_hardware;
+} cp_hal_t;
+
+void hal_init(cp_hal_t *hal, const char *moddir, const char *sysfs_root_override);
+int hal_probe(cp_hal_t *hal, const cp_config_t *cfg);
+bool hal_has_writable_control(const cp_hal_t *hal);
+int hal_read_sensors(cp_hal_t *hal, sensor_snapshot_t *out);
+int hal_apply_decision(cp_hal_t *hal, const cp_config_t *cfg, const sensor_snapshot_t *sens,
+                       const engine_decision_t *dec, double now_s, bool effective_dry_run);
+void hal_restore_defaults(cp_hal_t *hal, bool effective_dry_run);
+
+#endif /* CP_HAL_H */

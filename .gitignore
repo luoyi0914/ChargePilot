@@ -1,0 +1,13 @@
+# Build artifacts (distributed via GitHub Releases)
+*.zip
+SHA256SUMS.txt
+module/bin/charged
+build/
+*.o
+
+# Runtime & temporary files
+module/runtime/
+*.tmp
+*.log
+.DS_Store
+Thumbs.db

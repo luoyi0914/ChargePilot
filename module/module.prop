@@ -1,0 +1,7 @@
+id=charge_pilot
+name=ChargePilot
+version=v1.0.1
+versionCode=101
+author=luoyi0914 & Gemini
+description=Generic multi-device wired & wireless charging manager with predictive dual-wall thermal control, constant-current mode, bypass, SOC range guard, night cap, and offline KSU WebUI.
+updateJson=https://raw.githubusercontent.com/luoyi0914/ChargePilot/main/update.json

@@ -1,0 +1,35 @@
+name: 新机型 Profile 适配申请
+description: 提交你的设备只读探测信息，申请添加内置 profiles/<device>.conf
+title: "[Device Profile] "
+labels: ["device-profile"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先在 Root 终端执行只读探测脚本 `sh probe_device.sh`（不会写入任何 `/sys` 节点），并将完整输出粘贴到下方。
+
+  - type: input
+    id: device
+    attributes:
+      label: 设备代号与型号
+      description: "`getprop ro.product.device` 与 `getprop ro.product.model`"
+      placeholder: "例如：houji / 23127PN0CC"
+    validations:
+      required: true
+
+  - type: input
+    id: charger
+    attributes:
+      label: 常用充电器与协议
+      placeholder: "例如：原装 120W PPS / 65W PD / 50W 无线"
+    validations:
+      required: false
+
+  - type: textarea
+    id: probe_output
+    attributes:
+      label: probe_device.sh 完整输出
+      description: 建议在**插着充电器**时运行一次 `probe_device.sh`，以便看到真实的 `current_now` 符号与充电节点值
+      render: shell
+    validations:
+      required: true

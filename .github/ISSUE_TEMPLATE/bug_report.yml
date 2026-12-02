@@ -1,0 +1,43 @@
+name: Bug 反馈 / 异常排查
+description: 反馈守护进程异常、限流未生效、旁路问题或 WebUI 显示 Bug
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！为了最快定位问题，请尽量先在 WebUI「硬件诊断」页点击 **导出诊断快照 JSON** 并贴在下方（v1.0.1 起已自动包含最近 60 行日志）。
+
+  - type: input
+    id: env
+    attributes:
+      label: 设备与环境信息
+      description: 机型代号 (ro.product.device)、系统版本、内核版本、Root 方案 (KernelSU/APatch/Magisk)
+      placeholder: "例如：warsaw (M332BF) / HyperOS / Kernel 6.6 / KernelSU"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: ChargePilot 版本
+      placeholder: "例如：v1.0.1"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      description: 描述你看到的异常现象、预期行为，以及当时的充电器/场景（有线/无线、亮屏/息屏、游戏旁路等）
+    validations:
+      required: true
+
+  - type: textarea
+    id: diag_json
+    attributes:
+      label: 诊断快照 JSON（或 daemon.log）
+      description: 将 WebUI 导出的 charge_pilot_diag_*.json 内容粘贴在此处
+      render: json
+    validations:
+      required: false
